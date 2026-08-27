@@ -22,6 +22,12 @@ log = get_logger("зум")
 
 ProgressCallback = Callable[[int, int], Awaitable[None]]
 
+DIRECTION_NAMES = {
+    "in": "приближение",
+    "out": "отдаление",
+    "none": "без зума",
+}
+
 # 16:9 по центру: лишнее по краям обрезаем
 CROP_16_9 = "crop='min(iw,ih*16/9)':'min(ih,iw*9/16)'"
 
@@ -47,9 +53,21 @@ class ClipPlan:
         return self.path.exists() and self.path.stat().st_size > 0
 
 
-def clip_direction(index: int) -> str:
-    """Приближение — отдаление — приближение…"""
-    return "in" if index % 2 == 0 else "out"
+STATIC = "none"
+
+
+def clip_direction(index: int, every: int | None = None) -> str:
+    """Кому шевелиться, а кому стоять.
+
+    Зум на каждой картинке смотрится однообразно, поэтому двигается только
+    каждая N-я, и у них чередуется приближение с отдалением.
+    """
+    step = config.zoom_every if every is None else every
+    if step <= 0:
+        return STATIC
+    if index % step != 0:
+        return STATIC
+    return "in" if (index // step) % 2 == 0 else "out"
 
 
 def render_settings() -> dict[str, Any]:
@@ -116,6 +134,14 @@ def zoom_expression(direction: str, frames: int) -> str:
 
 
 def build_filter(plan: ClipPlan) -> str:
+    if plan.direction == STATIC:
+        # неподвижный кадр: гигантский апскейл ни к чему, сразу в размер кадра
+        return (
+            f"{CROP_16_9},"
+            f"scale={config.video_width}:{config.video_height}:flags=lanczos,"
+            f"format=yuv420p"
+        )
+
     zoom = zoom_expression(plan.direction, plan.frames)
     return (
         f"{CROP_16_9},"
@@ -136,9 +162,13 @@ async def render_clip(plan: ClipPlan) -> float:
     tmp = plan.path.with_suffix(".part.mp4")
     started = time.monotonic()
 
+    args = [config.ffmpeg, "-y", "-v", "error"]
+    if plan.direction == STATIC:
+        # zoompan сам размножает единственный кадр, а тут нужен обычный повтор
+        args += ["-loop", "1", "-framerate", str(config.fps)]
+
     await run(
-        [
-            config.ffmpeg, "-y", "-v", "error",
+        args + [
             "-i", str(plan.image_path),
             "-vf", build_filter(plan),
             "-frames:v", str(plan.frames),
@@ -156,9 +186,8 @@ async def render_clip(plan: ClipPlan) -> float:
 
     spent = time.monotonic() - started
     log.info(
-        "Клип %s готов: картинка №%s, %.1f с, зум %s, посчитан за %.1f с",
-        plan.index + 1, plan.image, plan.seconds,
-        "приближение" if plan.direction == "in" else "отдаление", spent,
+        "Клип %s готов: картинка №%s, %.1f с, %s, посчитан за %.1f с",
+        plan.index + 1, plan.image, plan.seconds, DIRECTION_NAMES[plan.direction], spent,
     )
     return spent
 

@@ -20,6 +20,7 @@ from app.publish import publish
 from app.render.assemble import build_audio_track, render_pass_b
 from app.render.clips import (
     ClipPlan,
+    clip_direction,
     build_clip_plans,
     cleanup_extra_clips,
     pending_clips,
@@ -375,6 +376,72 @@ async def assemble(message: Message, prepared: Prepared) -> None:
     log.info(
         "Проект «%s»: ролик готов, %.1f с, %s",
         project.title, duration, human_size(published.size),
+    )
+
+
+@router.message(Command("zoom"))
+async def cmd_zoom(message: Message, command: CommandObject) -> None:
+    """Как часто картинки шевелятся."""
+    project = await require_project(message)
+    if project is None:
+        return
+
+    apply_settings(project)
+    arg = (command.args or "").strip().lower()
+    settings = project.data.setdefault("settings", {})
+
+    if not arg:
+        await message.answer(
+            f"{describe_zoom(config.zoom_every)}\n\n"
+            "Поменять:\n"
+            "<code>/zoom 3</code> — на каждой третьей (спокойно)\n"
+            "<code>/zoom 2</code> — на каждой второй\n"
+            "<code>/zoom 1</code> — на всех\n"
+            "<code>/zoom off</code> — нигде, картинки стоят"
+        )
+        return
+
+    if arg in ("off", "выкл", "нет", "0"):
+        value = 0
+    elif arg.isdigit():
+        value = int(arg)
+    else:
+        await message.answer("Напиши число: <code>/zoom 3</code> или <code>/zoom off</code>")
+        return
+
+    if value > 20:
+        await message.answer("Слишком редко. Разумный предел — 20.")
+        return
+
+    settings["zoom_every"] = value
+    project.save()
+    apply_settings(project)
+
+    changed = count_changed_clips(project, value)
+    lines = [describe_zoom(value) + "."]
+    if changed:
+        lines.append(f"Пересчитать придётся клипов: {changed}. Запусти /render.")
+    else:
+        lines.append("Пересчитывать нечего.")
+    await message.answer("\n".join(lines))
+
+
+def describe_zoom(every: int) -> str:
+    if every <= 0:
+        return "Зума нет, картинки стоят неподвижно"
+    if every == 1:
+        return "Зум на каждой картинке"
+    return f"Зум на каждой {every}-й картинке, остальные стоят"
+
+
+def count_changed_clips(project: Project, every: int) -> int:
+    """Сколько клипов придётся пересчитать при таком шаге зума."""
+    saved = {int(row["i"]): row.get("direction") for row in (project.data.get("clips") or [])}
+    if not saved:
+        return 0
+    return sum(
+        1 for index, direction in saved.items()
+        if direction != clip_direction(index, every)
     )
 
 

@@ -77,6 +77,8 @@ class Config:
     video_height: int = field(default_factory=lambda: _int("VIDEO_HEIGHT", 1080))
     fps: int = field(default_factory=lambda: _int("FPS", 30))
     zoom_max: float = field(default_factory=lambda: _float("ZOOM_MAX", 1.12))
+    # зум на каждой N-й картинке: 3 — на каждой третьей, 1 — на всех, 0 — нигде
+    zoom_every: int = field(default_factory=lambda: _int("ZOOM_EVERY", 3))
     zoom_prescale_width: int = field(default_factory=lambda: _int("ZOOM_PRESCALE_WIDTH", 8000))
     xfade_seconds: float = field(default_factory=lambda: _float("XFADE_SECONDS", 0.4))
     render_preset_clip: str = field(default_factory=lambda: _str("RENDER_PRESET_CLIP", "medium"))

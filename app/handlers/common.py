@@ -44,6 +44,7 @@ HELP = (
     "/plan — сухой прогон: длительности и предупреждения\n"
     "/render — рендер и ссылка на готовый файл\n"
     "/subs on / off — караоке-субтитры\n"
+    "/zoom 3 — зум на каждой третьей картинке\n"
     "/cache — кэш озвучки\n\n"
     "Картинки шли файлом (скрепка → Файл), можно пачкой. "
     "Порядок и имена не важны — нумерую по порядку получения."
@@ -174,6 +175,13 @@ async def cmd_status(message: Message) -> None:
 
     settings = project.data.get("settings") or {}
     lines.append("Субтитры: " + ("включены" if settings.get("subs", True) else "выключены"))
+    every = settings.get("zoom_every", config.zoom_every)
+    if every <= 0:
+        lines.append("Зум: выключен")
+    elif every == 1:
+        lines.append("Зум: на каждой картинке")
+    else:
+        lines.append(f"Зум: на каждой {every}-й картинке")
 
     renders = project.data.get("renders") or []
     if renders:

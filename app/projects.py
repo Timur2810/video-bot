@@ -130,6 +130,7 @@ OVERRIDABLE = {
     "video_height": "video_height",
     "fps": "fps",
     "zoom_max": "zoom_max",
+    "zoom_every": "zoom_every",
     "zoom_prescale_width": "zoom_prescale_width",
     "render_preset_clip": "render_preset_clip",
 }

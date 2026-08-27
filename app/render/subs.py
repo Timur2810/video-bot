@@ -18,8 +18,9 @@ log = get_logger("субтитры")
 BREAK_AFTER = re.compile(r"[.!?…:;]$")
 SOFT_BREAK = re.compile(r"[,—–]$")
 
-LEAD_IN = 0.12   # на сколько строка появляется раньше первого слова
-LEAD_OUT = 0.20  # и сколько висит после последнего
+LEAD_IN = 0.12    # на сколько строка появляется раньше первого слова
+LEAD_OUT = 0.20   # и сколько висит после последнего
+MIN_EVENT = 0.04  # совсем короткие вспышки на экране не нужны
 
 
 def ass_color(rgb: str) -> str:
@@ -42,6 +43,21 @@ def ass_time(seconds: float) -> str:
 
 def escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+
+@dataclass
+class Event:
+    """Одна надпись на экране: с какой по какую секунду и что написано."""
+
+    start: float
+    end: float
+    text: str
+
+    def to_dialogue(self) -> str:
+        return (
+            f"Dialogue: 0,{ass_time(self.start)},{ass_time(self.end)},"
+            f"Karaoke,,0,0,0,,{self.text}"
+        )
 
 
 @dataclass
@@ -114,12 +130,12 @@ def header() -> str:
     ])
 
 
-def render_line(line: Line, offset: float, highlight: str) -> list[str]:
+def render_line(line: Line, offset: float, highlight: str) -> list[Event]:
     """Одна строка = несколько событий: по одному на каждое подсвеченное слово.
 
     Так подсвечивается ровно то слово, которое звучит, а не вся строка целиком.
     """
-    events: list[str] = []
+    events: list[Event] = []
     count = len(line.words)
 
     for index, word in enumerate(line.words):
@@ -140,19 +156,31 @@ def render_line(line: Line, offset: float, highlight: str) -> list[str]:
             else:
                 parts.append(text)
 
-        body = " ".join(parts)
-        events.append(
-            f"Dialogue: 0,{ass_time(offset + start)},{ass_time(offset + end)},"
-            f"Karaoke,,0,0,0,,{body}"
-        )
+        events.append(Event(start=offset + start, end=offset + end, text=" ".join(parts)))
 
     return events
+
+
+def tidy(events: list[Event]) -> list[Event]:
+    """Разводит события во времени, чтобы на экране всегда была одна строка.
+
+    Если строки перекрываются хоть на десятую долю секунды, libass показывает
+    их в два ряда, а потом нижняя прыгает вниз. Поэтому конец каждого события
+    подрезаем по началу следующего.
+    """
+    events.sort(key=lambda item: (item.start, item.end))
+
+    for current, following in zip(events, events[1:]):
+        if current.end > following.start:
+            current.end = following.start
+
+    return [item for item in events if item.end - item.start >= MIN_EVENT]
 
 
 def build_ass(slots: Sequence[Slot], out_path: Path) -> Path:
     """Собирает файл субтитров для всего ролика."""
     highlight = ass_color(config.subs_highlight)
-    events: list[str] = []
+    events: list[Event] = []
     lines_count = 0
 
     for slot in slots:
@@ -162,8 +190,11 @@ def build_ass(slots: Sequence[Slot], out_path: Path) -> Path:
             lines_count += 1
             events.extend(render_line(line, slot.start, highlight))
 
+    events = tidy(events)
+    body = "\n".join(event.to_dialogue() for event in events)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(header() + "\n" + "\n".join(events) + "\n", encoding="utf-8")
+    out_path.write_text(header() + "\n" + body + "\n", encoding="utf-8")
 
     log.info(
         "Субтитры готовы: строк %s, событий %s, файл %s",

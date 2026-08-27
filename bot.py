@@ -34,6 +34,7 @@ COMMANDS = [
     BotCommand(command="render", description="собрать видео"),
     BotCommand(command="replace", description="заменить картинку"),
     BotCommand(command="subs", description="субтитры вкл/выкл"),
+    BotCommand(command="zoom", description="как часто зум по картинкам"),
     BotCommand(command="status", description="что сейчас в проекте"),
     BotCommand(command="help", description="список команд"),
 ]
