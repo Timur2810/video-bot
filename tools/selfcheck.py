@@ -24,6 +24,10 @@ from app.contact_sheet import build_sheets  # noqa: E402
 from app.imaging import add_image  # noqa: E402
 from app.projects import create_project, find_project, delete_project  # noqa: E402
 from app.script import parse_script  # noqa: E402
+from app.handlers.plan import format_plan  # noqa: E402
+from app.progress import human_time  # noqa: E402
+from app.timeline import build_timeline, total_seconds  # noqa: E402
+from app.voice import synthesize_project  # noqa: E402
 
 PROJECT_NAME = "проверка"
 COLORS = [
@@ -100,6 +104,28 @@ async def main() -> None:
     for error in broken.errors:
         print("    • " + error.splitlines()[0])
     assert broken.errors, "битый сценарий прошёл проверку"
+
+    print("\n--- Этапы 3 и 4: озвучка и сухой прогон ---")
+    print("  (проверочный движок «stub»: тишина нужной длины, нейросети не нужны)")
+    again.data["script"] = {"raw": good, "updated_at": None}
+    again.data["segments"] = [segment.to_dict() for segment in result.segments]
+    again.save()
+
+    voice = await synthesize_project(again, provider_name="stub")
+    if not voice.ok:
+        print(f"  ОШИБКА: {voice.error}")
+        raise SystemExit(1)
+    print(f"  озвучено заново: {voice.fresh}, из кэша: {voice.from_cache}")
+
+    voice2 = await synthesize_project(again, provider_name="stub")
+    print(f"  повторный запуск — заново {voice2.fresh} (должно быть 0), было готово {voice2.reused}")
+    assert voice2.fresh == 0, "кэш или возобновление не работают"
+
+    slots = build_timeline(again)
+    print("\n  План:")
+    for row in format_plan(slots):
+        print("    " + row)
+    print(f"    Итого: {human_time(total_seconds(slots))}, кусков {len(slots)}")
 
     shutil.rmtree(source, ignore_errors=True)
     print("\nВсё сошлось. Открой файл контрольного листа и проверь, что номера видно.")

@@ -90,10 +90,13 @@ class Config:
     kokoro_voice: str = field(default_factory=lambda: _str("KOKORO_VOICE", "af_heart"))
     kokoro_speed: float = field(default_factory=lambda: _float("KOKORO_SPEED", 1.0))
     kokoro_device: str = field(default_factory=lambda: _str("KOKORO_DEVICE", "cpu"))
-    align_model: str = field(default_factory=lambda: _str("ALIGN_MODEL", "WAV2VEC2_ASR_BASE_960H"))
+    align_bundle: str = field(default_factory=lambda: _str("ALIGN_BUNDLE", "MMS_FA"))
+    align_device: str = field(default_factory=lambda: _str("ALIGN_DEVICE", "cpu"))
     eleven_api_key: str = field(default_factory=lambda: _str("ELEVENLABS_API_KEY"))
     eleven_voice_id: str = field(default_factory=lambda: _str("ELEVENLABS_VOICE_ID"))
     eleven_model: str = field(default_factory=lambda: _str("ELEVENLABS_MODEL", "eleven_multilingual_v2"))
+    eleven_stability: float = field(default_factory=lambda: _float("ELEVENLABS_STABILITY", 0.5))
+    eleven_similarity: float = field(default_factory=lambda: _float("ELEVENLABS_SIMILARITY", 0.75))
 
     # --- Предупреждения сухого прогона ---
     warn_short_seconds: float = field(default_factory=lambda: _float("WARN_SHORT_SECONDS", 4.0))
