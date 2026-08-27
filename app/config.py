@@ -56,7 +56,7 @@ def _ids(name: str) -> list[int]:
     return out
 
 
-@dataclass(frozen=True)
+@dataclass
 class Config:
     # --- Telegram ---
     bot_token: str = field(default_factory=lambda: _str("BOT_TOKEN"))
@@ -97,6 +97,14 @@ class Config:
     eleven_model: str = field(default_factory=lambda: _str("ELEVENLABS_MODEL", "eleven_multilingual_v2"))
     eleven_stability: float = field(default_factory=lambda: _float("ELEVENLABS_STABILITY", 0.5))
     eleven_similarity: float = field(default_factory=lambda: _float("ELEVENLABS_SIMILARITY", 0.75))
+
+    # --- Субтитры ---
+    subs_font: str = field(default_factory=lambda: _str("SUBS_FONT", "DejaVu Sans"))
+    subs_size: int = field(default_factory=lambda: _int("SUBS_SIZE", 72))
+    subs_margin: int = field(default_factory=lambda: _int("SUBS_MARGIN", 90))
+    subs_outline: int = field(default_factory=lambda: _int("SUBS_OUTLINE", 4))
+    subs_words: int = field(default_factory=lambda: _int("SUBS_WORDS", 4))
+    subs_highlight: str = field(default_factory=lambda: _str("SUBS_HIGHLIGHT", "FFD60A"))
 
     # --- Предупреждения сухого прогона ---
     warn_short_seconds: float = field(default_factory=lambda: _float("WARN_SHORT_SECONDS", 4.0))

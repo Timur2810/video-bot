@@ -19,6 +19,8 @@ from app.config import config
 from app.ff import ffmpeg_available, ffprobe_available
 from app.handlers import build_router
 from app.logs import get_logger, setup_logging
+from app.publish import cleanup_old, guess_base_url
+from app.webserver import start_file_server
 
 log = get_logger("старт")
 
@@ -27,6 +29,11 @@ COMMANDS = [
     BotCommand(command="projects", description="список проектов"),
     BotCommand(command="open", description="открыть проект"),
     BotCommand(command="images", description="контрольный лист картинок"),
+    BotCommand(command="text", description="прислать сценарий"),
+    BotCommand(command="plan", description="сухой прогон: тайминги без рендера"),
+    BotCommand(command="render", description="собрать видео"),
+    BotCommand(command="replace", description="заменить картинку"),
+    BotCommand(command="subs", description="субтитры вкл/выкл"),
     BotCommand(command="status", description="что сейчас в проекте"),
     BotCommand(command="help", description="список команд"),
 ]
@@ -54,9 +61,20 @@ def preflight() -> bool:
     if not ffprobe_available():
         log.warning("ffprobe не найден (он идёт в комплекте с ffmpeg).")
 
+    if config.tts_provider not in ("kokoro", "elevenlabs", "stub"):
+        log.error("В .env непонятный TTS_PROVIDER=%s", config.tts_provider)
+        ok = False
+
     config.data_dir.mkdir(parents=True, exist_ok=True)
     config.projects_dir.mkdir(parents=True, exist_ok=True)
+    config.public_dir.mkdir(parents=True, exist_ok=True)
     log.info("Папка с данными: %s", config.data_dir)
+    log.info("Движок озвучки: %s", config.tts_provider)
+    if not config.public_base_url:
+        log.warning(
+            "В .env не заполнен PUBLIC_BASE_URL. Ссылки соберу по адресу %s — "
+            "если он неверный, впиши свой.", guess_base_url(),
+        )
     return ok
 
 
@@ -73,6 +91,17 @@ async def main() -> None:
     dispatcher.message.middleware(AccessMiddleware())
     dispatcher.include_router(build_router())
 
+    try:
+        runner = await start_file_server()
+    except OSError as exc:
+        log.error(
+            "Не смог занять порт %s для раздачи файлов: %s. "
+            "Поменяй PUBLIC_PORT в .env или освободи порт.", config.public_port, exc,
+        )
+        sys.exit(1)
+
+    cleanup_old()
+
     me = await bot.get_me()
     log.info("Бот запущен: @%s", me.username)
 
@@ -87,6 +116,7 @@ async def main() -> None:
         await dispatcher.start_polling(bot)
     finally:
         await bot.session.close()
+        await runner.cleanup()
         log.info("Бот остановлен")
 
 

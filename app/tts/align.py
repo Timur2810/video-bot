@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.config import config
 from app.logs import get_logger
@@ -49,7 +49,6 @@ def _load_models() -> tuple[Any, Any, Any, Any]:
         return _state["bundle"], _state["model"], _state["tokenizer"], _state["aligner"]
 
     try:
-        import torch  # noqa: F401
         import torchaudio
     except ImportError as exc:  # pragma: no cover — зависит от сервера
         raise AlignError(

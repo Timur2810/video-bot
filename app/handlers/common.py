@@ -6,7 +6,9 @@ from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import FSInputFile, Message
 
+from app.config import config
 from app.contact_sheet import build_sheets
+from app.progress import human_time
 from app.logs import get_logger
 from app.projects import (
     Project,
@@ -22,17 +24,29 @@ log = get_logger("команды")
 router = Router(name="команды")
 
 HELP = (
-    "<b>Что я умею сейчас</b>\n\n"
-    "/new название — создать проект\n"
-    "/projects — список проектов\n"
-    "/open название — переключиться на проект\n"
+    "<b>Порядок работы</b>\n"
+    "1. /new название — создать проект\n"
+    "2. прислать картинки файлами\n"
+    "3. прислать сценарий с маркерами [7]\n"
+    "4. /plan — тайминги без рендера\n"
+    "5. /render — собрать видео\n\n"
+    "<b>Проекты</b>\n"
+    "/projects — список\n"
+    "/open название — переключиться\n"
     "/status — что сейчас в проекте\n"
-    "/images — прислать контрольный лист картинок\n"
-    "/delete название — удалить проект\n\n"
-    "<b>Картинки</b>\n"
-    "Присылай их файлом (скрепка → Файл), можно пачкой. "
-    "Порядок и имена не важны — я нумерую по порядку получения. "
-    "Когда пачка закончится, пришлю контрольный лист с номерами."
+    "/delete название — удалить\n\n"
+    "<b>Картинки и текст</b>\n"
+    "/images — контрольный лист с номерами\n"
+    "/replace 7 — заменить картинку №7\n"
+    "/text — прислать новый сценарий\n"
+    "/script — что сейчас в сценарии\n\n"
+    "<b>Видео</b>\n"
+    "/plan — сухой прогон: длительности и предупреждения\n"
+    "/render — рендер и ссылка на готовый файл\n"
+    "/subs on / off — караоке-субтитры\n"
+    "/cache — кэш озвучки\n\n"
+    "Картинки шли файлом (скрепка → Файл), можно пачкой. "
+    "Порядок и имена не важны — нумерую по порядку получения."
 )
 
 NO_PROJECT = (
@@ -143,8 +157,30 @@ async def cmd_status(message: Message) -> None:
     if from_photo:
         lines.append("Пришли сжатым фото: " + ", ".join(from_photo))
     script = (project.data.get("script") or {}).get("raw") or ""
-    lines.append("Сценарий: " + ("загружен" if script.strip() else "ещё нет"))
-    await message.answer("\n".join(lines))
+    segments = project.data.get("segments") or []
+    lines.append("Сценарий: " + (f"есть, кусков {len(segments)}" if script.strip() else "ещё нет"))
+
+    voiced = sum(1 for item in segments if item.get("duration"))
+    if segments:
+        lines.append(f"Озвучено кусков: {voiced} из {len(segments)}")
+        if voiced == len(segments):
+            total = sum(float(item.get("duration") or 0) for item in segments)
+            total += config.segment_pause * max(0, len(segments) - 1)
+            lines.append(f"Длина будущего ролика: {human_time(total)}")
+
+    clips = project.data.get("clips") or []
+    if clips:
+        lines.append(f"Готовых клипов зума: {len(clips)}")
+
+    settings = project.data.get("settings") or {}
+    lines.append("Субтитры: " + ("включены" if settings.get("subs", True) else "выключены"))
+
+    renders = project.data.get("renders") or []
+    if renders:
+        lines.append("")
+        lines.append(f"Последний ролик: {renders[0]['url']}")
+
+    await message.answer("\n".join(lines), disable_web_page_preview=True)
 
 
 @router.message(Command("images"))

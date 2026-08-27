@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import shutil
 import sys
@@ -28,6 +29,12 @@ from app.handlers.plan import format_plan  # noqa: E402
 from app.progress import human_time  # noqa: E402
 from app.timeline import build_timeline, total_seconds  # noqa: E402
 from app.voice import synthesize_project  # noqa: E402
+from app.ff import ffmpeg_available  # noqa: E402
+from app.publish import publish  # noqa: E402
+from app.render.assemble import build_audio_track, render_pass_b  # noqa: E402
+from app.render.clips import build_clip_plans, pending_clips, render_pass_a  # noqa: E402
+from app.render.plan import build_frame_plan, check_plan  # noqa: E402
+from app.render.subs import build_ass  # noqa: E402
 
 PROJECT_NAME = "проверка"
 COLORS = [
@@ -52,7 +59,47 @@ def make_test_image(path: Path, index: int, size: tuple[int, int]) -> None:
     img.save(path, "JPEG", quality=92)
 
 
+async def render_check(project) -> None:
+    """Этапы 5–8: зум, сборка, субтитры, ссылка."""
+    print("\n--- Этапы 5–8: рендер ---")
+    if not ffmpeg_available():
+        print("  ffmpeg не найден — рендер пропускаю. Поставь: sudo apt install ffmpeg")
+        return
+
+    slots = build_timeline(project)
+    frames = build_frame_plan(slots)
+    problems = check_plan(frames)
+    print(f"  арифметика: {problems or 'сходится'}")
+    assert not problems, "арифметика склейки не сходится"
+
+    plans = build_clip_plans(project, slots, frames.clip)
+    print(f"  клипов: {len(plans)}, кадров всего: {frames.total} ({frames.total_seconds:.2f} с)")
+
+    async def show(done: int, total: int) -> None:
+        print(f"    зум: {done} из {total}")
+
+    await render_pass_a(project, plans, progress=show)
+    assert not pending_clips(project, plans), "не все клипы посчитались"
+
+    again = await render_pass_a(project, plans)
+    print(f"  повторный проход А: пересчитано {0 if again == 0 else 1} клипов (должно быть 0)")
+
+    track = await build_audio_track(project, slots)
+    subs = build_ass(slots, project.render_dir / "subs.ass")
+    video, duration, got = await render_pass_b(project, plans, frames, track, subtitles=subs)
+    print(f"  видео: {duration:.3f} с, кадров {got}, ждали {frames.total}")
+    assert abs(got - frames.total) <= 1, "длина видео не сошлась со звуком"
+
+    published = publish(project, video)
+    print(f"  выложено: {published.url} ({published.human})")
+
+
 async def main() -> None:
+    parser = argparse.ArgumentParser(description="Проверка бота без Telegram")
+    parser.add_argument("--render", action="store_true",
+                        help="ещё и собрать тестовое видео (дольше)")
+    args = parser.parse_args()
+
     print(f"Папка с данными: {config.data_dir}")
 
     old = find_project(PROJECT_NAME)
@@ -126,6 +173,9 @@ async def main() -> None:
     for row in format_plan(slots):
         print("    " + row)
     print(f"    Итого: {human_time(total_seconds(slots))}, кусков {len(slots)}")
+
+    if args.render:
+        await render_check(again)
 
     shutil.rmtree(source, ignore_errors=True)
     print("\nВсё сошлось. Открой файл контрольного листа и проверь, что номера видно.")

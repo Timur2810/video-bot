@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Optional, Sequence
@@ -31,13 +32,14 @@ def _tail(text: str, lines: int = 12) -> str:
     return "\n".join(rows[-lines:])
 
 
-async def run(args: Sequence[str], what: str = "операция") -> str:
+async def run(args: Sequence[str], what: str = "операция", cwd: Optional[Path] = None) -> str:
     """Запускает команду, возвращает stdout. При ошибке кидает FFmpegError."""
     log.debug("Запускаю (%s): %s", what, " ".join(str(a) for a in args))
     proc = await asyncio.create_subprocess_exec(
         *[str(a) for a in args],
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        cwd=str(cwd) if cwd else None,
     )
     stdout, stderr = await proc.communicate()
     out = stdout.decode("utf-8", "replace")
@@ -70,18 +72,52 @@ async def probe_image_size(path: Path) -> Optional[tuple[int, int]]:
     return None
 
 
+TIME_RE = re.compile(r"time=(\d+):(\d+):(\d+\.?\d*)")
+FRAME_RE = re.compile(r"frame=\s*(\d+)")
+
+
 async def probe_duration(path: Path) -> float:
     """Длительность аудио или видео в секундах."""
-    raw = await run(
-        [
-            config.ffprobe, "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(path),
-        ],
-        what=f"чтение длительности {path.name}",
+    if ffprobe_available():
+        raw = await run(
+            [
+                config.ffprobe, "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            what=f"чтение длительности {path.name}",
+        )
+        try:
+            return float(raw.strip())
+        except ValueError:
+            pass
+    duration, _ = await measure_media(path)
+    return duration
+
+
+async def measure_media(path: Path) -> tuple[float, int]:
+    """Длительность и число кадров — через сам ffmpeg, если ffprobe нет."""
+    proc = await asyncio.create_subprocess_exec(
+        config.ffmpeg, "-hide_banner", "-i", str(path), "-f", "null", "-",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
-    return float(raw.strip())
+    _, stderr = await proc.communicate()
+    text = stderr.decode("utf-8", "replace")
+
+    duration = 0.0
+    times = TIME_RE.findall(text)
+    if times:
+        hours, minutes, seconds = times[-1]
+        duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+    frames = 0
+    found = FRAME_RE.findall(text)
+    if found:
+        frames = int(found[-1])
+
+    return duration, frames
 
 
 async def upscale_image(src: Path, dst: Path, target_width: int) -> None:

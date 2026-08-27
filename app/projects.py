@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from app.config import config
+from app.config import Config, config
 from app.logs import get_logger
 from app.storage import read_json, write_json_atomic
 
@@ -123,6 +123,35 @@ class Project:
         if not item:
             return None
         return self.images_dir / item["file"]
+
+
+OVERRIDABLE = {
+    "video_width": "video_width",
+    "video_height": "video_height",
+    "fps": "fps",
+    "zoom_max": "zoom_max",
+    "zoom_prescale_width": "zoom_prescale_width",
+    "render_preset_clip": "render_preset_clip",
+}
+
+
+def apply_settings(project: Project) -> None:
+    """Подтягивает настройки проекта поверх общих.
+
+    Разрешение, кадры и параметры зума живут в проекте: если поменять их
+    в .env, старые проекты не поедут.
+    """
+    settings = project.data.get("settings") or {}
+    for key, attribute in OVERRIDABLE.items():
+        if key in settings and settings[key] is not None:
+            setattr(config, attribute, settings[key])
+
+
+def reset_settings() -> None:
+    """Возвращает общие настройки из .env (после работы с проектом)."""
+    fresh = Config()
+    for attribute in OVERRIDABLE.values():
+        setattr(config, attribute, getattr(fresh, attribute))
 
 
 # ---------------------------------------------------------------- реестр
