@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Проверка этапа 1 без Telegram.
+
+Делает всё то же, что бот: создаёт проект, принимает картинки, нумерует их,
+ловит узкие, собирает контрольный лист. Полезно, когда сервера ещё нет
+или когда что-то сломалось и надо понять, бот виноват или код.
+
+Запуск:  python3 tools/selfcheck.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from PIL import Image, ImageDraw  # noqa: E402
+
+from app.config import config  # noqa: E402
+from app.contact_sheet import build_sheets  # noqa: E402
+from app.imaging import add_image  # noqa: E402
+from app.projects import create_project, find_project, delete_project  # noqa: E402
+
+PROJECT_NAME = "проверка"
+COLORS = [
+    (196, 62, 62), (62, 120, 196), (74, 158, 92), (198, 148, 48),
+    (140, 84, 178), (54, 160, 168), (188, 96, 140), (96, 96, 108),
+]
+# ширина, высота — специально разные пропорции, последняя нарочно узкая
+SIZES = [
+    (3200, 1800), (2400, 1350), (2560, 1440), (2200, 2200),
+    (2400, 3000), (3000, 1200), (2560, 1440), (1280, 720),
+]
+
+
+def make_test_image(path: Path, index: int, size: tuple[int, int]) -> None:
+    color = COLORS[index % len(COLORS)]
+    img = Image.new("RGB", size, color)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([40, 40, size[0] - 40, size[1] - 40], outline=(255, 255, 255), width=12)
+    step = max(size) // 12
+    for x in range(0, size[0] + size[1], step):
+        draw.line([(x, 0), (x - size[1], size[1])], fill=(255, 255, 255, 60), width=3)
+    img.save(path, "JPEG", quality=92)
+
+
+async def main() -> None:
+    print(f"Папка с данными: {config.data_dir}")
+
+    old = find_project(PROJECT_NAME)
+    if old:
+        print("Старый тестовый проект найден — удаляю")
+        delete_project(old)
+
+    project = create_project(PROJECT_NAME)
+    print(f"Создан проект «{project.title}» → {project.dir}")
+
+    source = project.tmp_dir / "source"
+    source.mkdir(parents=True, exist_ok=True)
+
+    for index, size in enumerate(SIZES):
+        src = source / f"test_{index}.jpg"
+        make_test_image(src, index, size)
+        result = await add_image(project, src, orig_name=src.name)
+        rec = result.record
+        note = ""
+        if result.warnings:
+            note = "  ⚠ " + " | ".join(w.split(".")[0] for w in result.warnings)
+        print(f"  №{rec['n']:>2}  {rec['file']:<8} {rec['orig_width']}×{rec['orig_height']}{note}")
+
+    print("\nПеречитываю манифест с диска (проверка, что состояние переживёт перезапуск)…")
+    again = find_project(PROJECT_NAME)
+    assert again is not None, "проект не читается с диска"
+    assert len(again.images) == len(SIZES), "в манифесте не все картинки"
+    print(f"  в project.json картинок: {len(again.images)} — совпало")
+
+    sheets = build_sheets(again)
+    print("\nКонтрольный лист:")
+    for sheet in sheets:
+        print(f"  {sheet}  ({sheet.stat().st_size // 1024} КБ)")
+
+    shutil.rmtree(source, ignore_errors=True)
+    print("\nВсё сошлось. Открой файл контрольного листа и проверь, что номера видно.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
