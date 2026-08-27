@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+#
+# Установка видео-бота на чистый сервер Ubuntu.
+#
+#   sudo bash setup.sh            — поставить всё и запустить
+#   sudo bash setup.sh --kokoro   — плюс локальная озвучка Kokoro (несколько гигабайт)
+#
+# Скрипт можно запускать сколько угодно раз: что уже сделано, он пропустит.
+
+set -euo pipefail
+
+REPO_URL="https://github.com/Timur2810/video-bot.git"
+BRANCH="${BRANCH:-claude/telegram-youtube-video-bot-4qqdy5}"
+INSTALL_DIR="${INSTALL_DIR:-/root/video-bot}"
+SERVICE="videobot"
+WITH_KOKORO=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --kokoro) WITH_KOKORO=1 ;;
+        *) echo "Не знаю такой ключ: $arg"; exit 1 ;;
+    esac
+done
+
+# ---------------------------------------------------------------- оформление
+
+step()  { echo; echo "==> $*"; }
+ok()    { echo "    ✓ $*"; }
+warn()  { echo "    ! $*"; }
+die()   { echo; echo "ОШИБКА: $*"; exit 1; }
+
+ask() {
+    # спрашиваем у человека, даже если скрипт запущен через curl | bash
+    local prompt="$1" answer=""
+    if [ -r /dev/tty ]; then
+        read -rp "$prompt" answer < /dev/tty
+    else
+        read -rp "$prompt" answer
+    fi
+    echo "$answer"
+}
+
+# ---------------------------------------------------------------- проверки
+
+[ "$(id -u)" -eq 0 ] || die "Запускай от root: sudo bash setup.sh"
+
+if ! grep -qi ubuntu /etc/os-release 2>/dev/null; then
+    warn "Это не Ubuntu. Скорее всего сработает, но я проверял на Ubuntu 24.04."
+fi
+
+step "Ставлю системные пакеты"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq python3 python3-pip python3-venv ffmpeg git curl fonts-dejavu-core >/dev/null
+ok "python3 $(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:2])))')"
+ok "$(ffmpeg -version 2>/dev/null | head -1 | cut -d' ' -f1-3)"
+
+# ---------------------------------------------------------------- связь
+
+step "Проверяю связь с миром"
+check_host() {
+    if curl -sS --max-time 15 -o /dev/null "$1"; then
+        ok "$2 — доступен"
+        return 0
+    fi
+    warn "$2 — НЕ доступен"
+    return 1
+}
+check_host "https://api.telegram.org" "Telegram" || \
+    warn "Без него бот работать не будет. Нужен другой сервер или VPN на сервере."
+if [ "$WITH_KOKORO" -eq 1 ]; then
+    check_host "https://huggingface.co" "HuggingFace (модели озвучки)" || \
+        warn "Модели Kokoro отсюда не скачаются. Поставь TTS_PROVIDER=elevenlabs или stub."
+fi
+
+# ---------------------------------------------------------------- код
+
+if [ -f "$(dirname "$0")/bot.py" ]; then
+    INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
+    step "Работаю в папке $INSTALL_DIR"
+elif [ -d "$INSTALL_DIR/.git" ]; then
+    step "Обновляю код в $INSTALL_DIR"
+    git -C "$INSTALL_DIR" fetch --quiet origin "$BRANCH"
+    git -C "$INSTALL_DIR" checkout --quiet "$BRANCH"
+    git -C "$INSTALL_DIR" reset --hard --quiet "origin/$BRANCH"
+    ok "код обновлён"
+else
+    step "Скачиваю код в $INSTALL_DIR"
+    git clone --quiet --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
+    ok "скачан"
+fi
+
+cd "$INSTALL_DIR"
+
+step "Ставлю библиотеки Python"
+[ -d .venv ] || python3 -m venv .venv
+./.venv/bin/pip install --quiet --upgrade pip
+./.venv/bin/pip install --quiet -r requirements.txt
+ok "основные библиотеки готовы"
+
+if [ "$WITH_KOKORO" -eq 1 ]; then
+    step "Ставлю Kokoro — это надолго, несколько гигабайт"
+    ./.venv/bin/pip install --quiet -r requirements-kokoro.txt
+    ok "Kokoro поставлен"
+fi
+
+# ---------------------------------------------------------------- настройки
+
+step "Настройки"
+
+if [ ! -f .env ]; then
+    cp .env.example .env
+    ok "создал .env"
+fi
+
+set_env() {
+    local key="$1" value="$2"
+    if grep -q "^${key}=" .env; then
+        # значение может содержать слэши, поэтому разделитель |
+        sed -i "s|^${key}=.*|${key}=${value}|" .env
+    else
+        echo "${key}=${value}" >> .env
+    fi
+}
+
+get_env() { grep "^$1=" .env 2>/dev/null | head -1 | cut -d= -f2- || true; }
+
+TOKEN="$(get_env BOT_TOKEN)"
+if [ -z "$TOKEN" ]; then
+    echo
+    echo "    Нужен токен бота. Возьми его у @BotFather в Телеграме:"
+    echo "    напиши ему /newbot и скопируй строку вида 1234567890:AAH..."
+    echo
+    TOKEN="$(ask '    Вставь токен сюда: ')"
+    [ -n "$TOKEN" ] || die "Без токена бот не запустится. Запусти скрипт ещё раз."
+    set_env BOT_TOKEN "$TOKEN"
+    ok "токен записан"
+else
+    ok "токен уже был в .env"
+fi
+
+PORT="$(get_env PUBLIC_PORT)"
+PORT="${PORT:-8080}"
+
+IP="$(curl -sS --max-time 10 https://api.ipify.org 2>/dev/null || true)"
+[ -n "$IP" ] || IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+if [ -n "$IP" ]; then
+    set_env PUBLIC_BASE_URL "http://${IP}:${PORT}"
+    ok "адрес для ссылок: http://${IP}:${PORT}"
+else
+    warn "не смог определить адрес сервера — впиши PUBLIC_BASE_URL в .env сам"
+fi
+
+if [ "$WITH_KOKORO" -eq 1 ]; then
+    set_env TTS_PROVIDER kokoro
+    ok "движок озвучки: kokoro"
+elif [ -z "$(get_env TTS_PROVIDER)" ] || [ "$(get_env TTS_PROVIDER)" = "kokoro" ]; then
+    set_env TTS_PROVIDER stub
+    ok "движок озвучки: stub (проверочный, без голоса)"
+fi
+
+chmod 600 .env
+
+# ---------------------------------------------------------------- порт
+
+step "Открываю порт $PORT для ссылок на скачивание"
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow "${PORT}/tcp" >/dev/null 2>&1 && ok "порт открыт в ufw"
+else
+    ok "файрвол ufw не включён — порт и так открыт"
+fi
+
+# ---------------------------------------------------------------- служба
+
+step "Прописываю службу, чтобы бот поднимался сам"
+cat > "/etc/systemd/system/${SERVICE}.service" <<UNIT
+[Unit]
+Description=Video bot
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${INSTALL_DIR}
+ExecStart=${INSTALL_DIR}/.venv/bin/python ${INSTALL_DIR}/bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --quiet "$SERVICE"
+systemctl restart "$SERVICE"
+ok "служба ${SERVICE} запущена"
+
+# ---------------------------------------------------------------- проверка
+
+step "Проверяю, что бот жив"
+sleep 6
+
+if systemctl is-active --quiet "$SERVICE"; then
+    ok "бот работает"
+else
+    echo
+    echo "Бот не поднялся. Последние строки лога:"
+    echo "---------------------------------------"
+    journalctl -u "$SERVICE" -n 25 --no-pager
+    echo "---------------------------------------"
+    die "Пришли эти строки мне — по ним видно причину."
+fi
+
+if curl -sS --max-time 10 -o /dev/null "http://127.0.0.1:${PORT}/"; then
+    ok "раздача файлов отвечает"
+else
+    warn "раздача файлов не отвечает — посмотри логи"
+fi
+
+BOT_NAME="$(journalctl -u "$SERVICE" -n 60 --no-pager 2>/dev/null | grep -o 'Бот запущен: @[A-Za-z0-9_]*' | tail -1 | cut -d@ -f2 || true)"
+
+echo
+echo "==============================================="
+echo " Готово."
+echo "==============================================="
+echo
+if [ -n "$BOT_NAME" ]; then
+    echo " 1. Открой в Телеграме @${BOT_NAME} и напиши /start"
+else
+    echo " 1. Открой своего бота в Телеграме и напиши /start"
+fi
+echo " 2. Он ответит, что никого не пускает, и покажет твой ID"
+echo " 3. Впиши ID в файл настроек и перезапусти:"
+echo
+echo "      nano ${INSTALL_DIR}/.env      (строка ALLOWED_USER_IDS=)"
+echo "      systemctl restart ${SERVICE}"
+echo
+echo " Дальше в боте: /new проба → пришли картинки → пришли сценарий → /plan → /render"
+echo
+echo " Полезное:"
+echo "   systemctl status ${SERVICE}     жив ли бот"
+echo "   journalctl -u ${SERVICE} -f     смотреть логи (выйти Ctrl+C)"
+echo "   bash ${INSTALL_DIR}/setup.sh --kokoro   поставить озвучку Kokoro"
+echo
