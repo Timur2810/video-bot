@@ -23,6 +23,7 @@ from app.config import config  # noqa: E402
 from app.contact_sheet import build_sheets  # noqa: E402
 from app.imaging import add_image  # noqa: E402
 from app.projects import create_project, find_project, delete_project  # noqa: E402
+from app.script import parse_script  # noqa: E402
 
 PROJECT_NAME = "проверка"
 COLORS = [
@@ -81,6 +82,24 @@ async def main() -> None:
     print("\nКонтрольный лист:")
     for sheet in sheets:
         print(f"  {sheet}  ({sheet.stat().st_size // 1024} КБ)")
+
+    print("\n--- Этап 2: разбор сценария ---")
+    good = "\n".join([
+        "[3]", "Zeus was born on Crete, in a cave on Mount Ida.", "",
+        "[1]", "His mother Rhea tricked Cronus with a stone.", "",
+        "[3]", "And Zeus grew up far from his father.",
+    ])
+    result = parse_script(good, [item["n"] for item in again.images])
+    print(f"  кусков текста: {len(result.segments)}, ошибок: {len(result.errors)}")
+    for warning in result.warnings:
+        print(f"  ⚠ {warning}")
+    assert result.ok, "нормальный сценарий не разобрался"
+
+    print("  проверяю, что ошибки ловятся:")
+    broken = parse_script("Текст без маркера\n[99]\nещё текст", [1, 2, 3])
+    for error in broken.errors:
+        print("    • " + error.splitlines()[0])
+    assert broken.errors, "битый сценарий прошёл проверку"
 
     shutil.rmtree(source, ignore_errors=True)
     print("\nВсё сошлось. Открой файл контрольного листа и проверь, что номера видно.")
