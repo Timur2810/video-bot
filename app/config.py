@@ -89,6 +89,10 @@ class Config:
     # --- Озвучка ---
     tts_provider: str = field(default_factory=lambda: _str("TTS_PROVIDER", "kokoro").lower())
     segment_pause: float = field(default_factory=lambda: _float("SEGMENT_PAUSE", 0.35))
+    edge_voice: str = field(default_factory=lambda: _str("EDGE_VOICE", "en-US-ChristopherNeural"))
+    edge_rate: str = field(default_factory=lambda: _str("EDGE_RATE", "+0%"))
+    edge_pitch: str = field(default_factory=lambda: _str("EDGE_PITCH", "+0Hz"))
+    edge_volume: str = field(default_factory=lambda: _str("EDGE_VOLUME", "+0%"))
     kokoro_voice: str = field(default_factory=lambda: _str("KOKORO_VOICE", "af_heart"))
     kokoro_speed: float = field(default_factory=lambda: _float("KOKORO_SPEED", 1.0))
     kokoro_device: str = field(default_factory=lambda: _str("KOKORO_DEVICE", "cpu"))

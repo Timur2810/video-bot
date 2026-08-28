@@ -18,6 +18,7 @@ from app.access import AccessMiddleware
 from app.config import config
 from app.ff import ffmpeg_available, ffprobe_available
 from app.handlers import build_router
+from app.tts import KNOWN as KNOWN_TTS
 from app.logs import get_logger, setup_logging
 from app.publish import cleanup_old, guess_base_url
 from app.webserver import start_file_server
@@ -62,8 +63,11 @@ def preflight() -> bool:
     if not ffprobe_available():
         log.warning("ffprobe не найден (он идёт в комплекте с ffmpeg).")
 
-    if config.tts_provider not in ("kokoro", "elevenlabs", "stub"):
-        log.error("В .env непонятный TTS_PROVIDER=%s", config.tts_provider)
+    if config.tts_provider not in KNOWN_TTS:
+        log.error(
+            "В .env непонятный TTS_PROVIDER=%s. Должно быть одно из: %s",
+            config.tts_provider, ", ".join(KNOWN_TTS),
+        )
         ok = False
 
     config.data_dir.mkdir(parents=True, exist_ok=True)

@@ -10,7 +10,7 @@ log = get_logger("озвучка")
 
 _cached: dict[str, TtsProvider] = {}
 
-KNOWN = ("kokoro", "elevenlabs", "stub")
+KNOWN = ("edge", "kokoro", "elevenlabs", "stub")
 
 
 def get_provider(name: str | None = None) -> TtsProvider:
@@ -19,9 +19,12 @@ def get_provider(name: str | None = None) -> TtsProvider:
     if key in _cached:
         return _cached[key]
 
-    if key == "kokoro":
+    if key == "edge":
+        from app.tts.edge import EdgeProvider
+        provider: TtsProvider = EdgeProvider()
+    elif key == "kokoro":
         from app.tts.kokoro import KokoroProvider
-        provider: TtsProvider = KokoroProvider()
+        provider = KokoroProvider()
     elif key == "elevenlabs":
         from app.tts.elevenlabs import ElevenLabsProvider
         provider = ElevenLabsProvider()
