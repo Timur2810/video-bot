@@ -209,10 +209,40 @@ chmod 600 .env
 # ---------------------------------------------------------------- порт
 
 step "Открываю порт $PORT для ссылок на скачивание"
+OPENED=0
+CLOUD_FIREWALL=0
+
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-    ufw allow "${PORT}/tcp" >/dev/null 2>&1 && ok "порт открыт в ufw"
-else
-    ok "файрвол ufw не включён — порт и так открыт"
+    if ufw allow "${PORT}/tcp" >/dev/null 2>&1; then
+        ok "порт открыт в ufw"
+        OPENED=1
+    fi
+fi
+
+# Образы Oracle Cloud и некоторых других облаков закрывают всё через iptables,
+# и ufw там ни при чём: порт, открытый только в панели, всё равно не работает
+if command -v iptables >/dev/null 2>&1; then
+    if iptables -S INPUT 2>/dev/null | grep -qE "^-A INPUT .*(REJECT|DROP)"; then
+        CLOUD_FIREWALL=1
+        if iptables -C INPUT -p tcp --dport "$PORT" -j ACCEPT 2>/dev/null; then
+            ok "порт уже открыт в iptables"
+        else
+            iptables -I INPUT 1 -p tcp --dport "$PORT" -j ACCEPT
+            ok "порт открыт в iptables"
+        fi
+        if command -v netfilter-persistent >/dev/null 2>&1; then
+            if netfilter-persistent save >/dev/null 2>&1; then
+                ok "правило переживёт перезагрузку"
+            fi
+        else
+            warn "после перезагрузки правило пропадёт — поставь: apt install iptables-persistent"
+        fi
+        OPENED=1
+    fi
+fi
+
+if [ "$OPENED" -eq 0 ]; then
+    ok "файрвол не настроен — порт и так открыт"
 fi
 
 # ---------------------------------------------------------------- служба
@@ -296,6 +326,17 @@ else
 fi
 echo " Дальше в боте: /new проба → пришли картинки → пришли сценарий → /plan → /render"
 echo
+if [ "$CLOUD_FIREWALL" -eq 1 ]; then
+    echo " ВАЖНО про облако:"
+    echo "   На этом сервере порты закрыты не только внутри, но и снаружи."
+    echo "   Зайди в панель облака и разреши входящие на порт ${PORT} (TCP)."
+    echo "   В Oracle Cloud это: Networking → Virtual Cloud Networks → твоя сеть"
+    echo "   → Security Lists → Default → Add Ingress Rule:"
+    echo "     Source CIDR 0.0.0.0/0, порт ${PORT}, протокол TCP."
+    echo "   Без этого бот будет работать, но ссылки на ролики не откроются."
+    echo
+fi
+
 echo " Полезное:"
 echo "   systemctl status ${SERVICE}     жив ли бот"
 echo "   journalctl -u ${SERVICE} -f     смотреть логи (выйти Ctrl+C)"
