@@ -55,6 +55,34 @@ apt-get install -y -qq python3 python3-pip python3-venv ffmpeg git curl fonts-de
 ok "python3 $(python3 -c 'import sys; print(".".join(map(str, sys.version_info[:2])))')"
 ok "$(ffmpeg -version 2>/dev/null | head -1 | cut -d' ' -f1-3)"
 
+# ---------------------------------------------------------------- память
+
+step "Смотрю на память"
+TOTAL_MB="$(free -m | awk '/^Mem:/{print $2}')"
+ok "оперативной памяти: ${TOTAL_MB} МБ"
+
+if [ "$TOTAL_MB" -lt 6000 ]; then
+    if swapon --show 2>/dev/null | grep -q .; then
+        ok "файл подкачки уже есть"
+    else
+        FREE_GB="$(df -BG --output=avail / | tail -1 | tr -dc '0-9')"
+        if [ "${FREE_GB:-0}" -ge 8 ]; then
+            step "Памяти меньше 6 ГБ — делаю файл подкачки на 4 ГБ"
+            echo "    (нужен, чтобы озвучка не упала на пике; на скорость не влияет)"
+            fallocate -l 4G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+            chmod 600 /swapfile
+            mkswap /swapfile >/dev/null
+            swapon /swapfile
+            grep -q "^/swapfile" /etc/fstab || echo "/swapfile none swap sw 0 0" >> /etc/fstab
+            sysctl -q vm.swappiness=10
+            grep -q "^vm.swappiness" /etc/sysctl.conf || echo "vm.swappiness=10" >> /etc/sysctl.conf
+            ok "подкачка включена"
+        else
+            warn "мало места на диске, файл подкачки не делаю"
+        fi
+    fi
+fi
+
 # ---------------------------------------------------------------- связь
 
 step "Проверяю связь с миром"
