@@ -153,8 +153,14 @@ set_env() {
 
 get_env() { grep "^$1=" .env 2>/dev/null | head -1 | cut -d= -f2- || true; }
 
-TOKEN="$(get_env BOT_TOKEN)"
-if [ -z "$TOKEN" ]; then
+# токен можно передать в самой команде:
+#   curl ... | BOT_TOKEN=123:AAH... ALLOWED_USER_IDS=555 bash
+if [ -n "${BOT_TOKEN:-}" ]; then
+    set_env BOT_TOKEN "$BOT_TOKEN"
+    ok "токен взят из команды"
+elif [ -n "$(get_env BOT_TOKEN)" ]; then
+    ok "токен уже был в .env"
+else
     echo
     echo "    Нужен токен бота. Возьми его у @BotFather в Телеграме:"
     echo "    напиши ему /newbot и скопируй строку вида 1234567890:AAH..."
@@ -163,8 +169,11 @@ if [ -z "$TOKEN" ]; then
     [ -n "$TOKEN" ] || die "Без токена бот не запустится. Запусти скрипт ещё раз."
     set_env BOT_TOKEN "$TOKEN"
     ok "токен записан"
-else
-    ok "токен уже был в .env"
+fi
+
+if [ -n "${ALLOWED_USER_IDS:-}" ]; then
+    set_env ALLOWED_USER_IDS "$ALLOWED_USER_IDS"
+    ok "хозяин бота задан: ${ALLOWED_USER_IDS}"
 fi
 
 PORT="$(get_env PUBLIC_PORT)"
@@ -252,17 +261,31 @@ echo "==============================================="
 echo " Готово."
 echo "==============================================="
 echo
-if [ -n "$BOT_NAME" ]; then
-    echo " 1. Открой в Телеграме @${BOT_NAME} и напиши /start"
+WHO="$(get_env ALLOWED_USER_IDS)"
+if [ -n "$WHO" ]; then
+    if [ -n "$BOT_NAME" ]; then
+        echo " Открывай в Телеграме @${BOT_NAME} — бот уже ждёт команд."
+    else
+        echo " Открывай своего бота в Телеграме — он уже ждёт команд."
+    fi
+    echo
 else
-    echo " 1. Открой своего бота в Телеграме и напиши /start"
+    if [ -n "$BOT_NAME" ]; then
+        echo " 1. Открой в Телеграме @${BOT_NAME} и напиши /start"
+    else
+        echo " 1. Открой своего бота в Телеграме и напиши /start"
+    fi
+    echo " 2. Он ответит, что никого не пускает, и покажет твой ID"
+    echo " 3. Впиши ID в файл настроек и перезапусти:"
+    echo
+    echo "      nano ${INSTALL_DIR}/.env      (строка ALLOWED_USER_IDS=)"
+    echo "      systemctl restart ${SERVICE}"
+    echo
+    echo " Чтобы в следующий раз этого не делать, запомни свой ID и подставляй"
+    echo " его прямо в команду установки:"
+    echo "   curl -sSL <ссылка на setup.sh> | BOT_TOKEN=... ALLOWED_USER_IDS=... bash"
+    echo
 fi
-echo " 2. Он ответит, что никого не пускает, и покажет твой ID"
-echo " 3. Впиши ID в файл настроек и перезапусти:"
-echo
-echo "      nano ${INSTALL_DIR}/.env      (строка ALLOWED_USER_IDS=)"
-echo "      systemctl restart ${SERVICE}"
-echo
 echo " Дальше в боте: /new проба → пришли картинки → пришли сценарий → /plan → /render"
 echo
 echo " Полезное:"
