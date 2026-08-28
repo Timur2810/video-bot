@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -24,6 +25,37 @@ from app.publish import cleanup_old, guess_base_url
 from app.webserver import start_file_server
 
 log = get_logger("старт")
+
+async def remind_about_server(bot: Bot) -> None:
+    """Напоминает удалить сервер, если он арендован по часам.
+
+    Забыть про поднятый сервер — единственный способ потратить на нём лишнее.
+    """
+    if config.remind_hours <= 0 or not config.allowed_user_ids:
+        return
+
+    started = time.monotonic()
+    owner = config.allowed_user_ids[0]
+
+    while True:
+        await asyncio.sleep(config.remind_hours * 3600)
+        hours = (time.monotonic() - started) / 3600
+
+        lines = [f"Сервер работает уже {hours:.0f} ч."]
+        if config.hourly_cost > 0:
+            lines.append(f"Потрачено примерно {hours * config.hourly_cost:.2f} €.")
+        lines.append("")
+        lines.append(
+            "Если на сегодня всё — скачай готовые ролики по ссылкам "
+            "и удали сервер в панели хостинга. Ссылки живут только пока жив сервер."
+        )
+
+        try:
+            await bot.send_message(owner, "\n".join(lines))
+            log.info("Отправлено напоминание про сервер (работает %.1f ч)", hours)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Не смог отправить напоминание: %s", exc)
+
 
 COMMANDS = [
     BotCommand(command="new", description="новый проект"),
@@ -114,6 +146,10 @@ async def main() -> None:
         await bot.set_my_commands(COMMANDS)
     except Exception as exc:  # noqa: BLE001
         log.warning("Не смог обновить меню команд: %s", exc)
+
+    if config.remind_hours > 0:
+        asyncio.create_task(remind_about_server(bot))
+        log.info("Буду напоминать про сервер каждые %s ч", config.remind_hours)
 
     # старые сообщения после простоя не разбираем, чтобы не принять картинки дважды
     await bot.delete_webhook(drop_pending_updates=True)

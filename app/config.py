@@ -122,6 +122,10 @@ class Config:
     public_base_url: str = field(default_factory=lambda: _str("PUBLIC_BASE_URL").rstrip("/"))
     link_ttl_days: int = field(default_factory=lambda: _int("LINK_TTL_DAYS", 7))
 
+    # --- Напоминание про почасовой сервер ---
+    remind_hours: float = field(default_factory=lambda: _float("REMIND_HOURS", 0))
+    hourly_cost: float = field(default_factory=lambda: _float("SERVER_COST_PER_HOUR", 0))
+
     # --- Разное ---
     ffmpeg: str = field(default_factory=lambda: _str("FFMPEG_BIN", "ffmpeg"))
     ffprobe: str = field(default_factory=lambda: _str("FFPROBE_BIN", "ffprobe"))

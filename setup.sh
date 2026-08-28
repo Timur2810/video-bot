@@ -176,6 +176,14 @@ if [ -n "${ALLOWED_USER_IDS:-}" ]; then
     ok "хозяин бота задан: ${ALLOWED_USER_IDS}"
 fi
 
+for extra in TTS_PROVIDER EDGE_VOICE REMIND_HOURS SERVER_COST_PER_HOUR ZOOM_EVERY; do
+    value="$(eval "printf '%s' \"\${${extra}:-}\"")"
+    if [ -n "$value" ]; then
+        set_env "$extra" "$value"
+        ok "${extra}=${value}"
+    fi
+done
+
 PORT="$(get_env PUBLIC_PORT)"
 PORT="${PORT:-8080}"
 

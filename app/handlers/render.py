@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -45,7 +47,30 @@ LONG_RENDER_SECONDS = 40 * 60
 PASS_B_SHARE = 0.25
 TELEGRAM_LIMIT = 48 * 1024 * 1024
 
-_busy: set[str] = set()
+# Рендерим строго по одному: два ffmpeg на двух ядрах не ускоряют работу,
+# а только мешают друг другу. Остальные ждут очереди и стартуют сами.
+_render_lock = asyncio.Lock()
+_queued: set[str] = set()
+_current: str = ""
+
+
+@asynccontextmanager
+async def render_slot(message: Message, project: Project):
+    """Занимает единственное место под рендер, остальных ставит в очередь."""
+    global _current
+
+    if _render_lock.locked():
+        await message.answer(
+            f"Сейчас считается «{_current}». Поставил в очередь — "
+            "начну сразу, как освободится."
+        )
+
+    async with _render_lock:
+        _current = project.title
+        try:
+            yield
+        finally:
+            _current = ""
 
 
 @dataclass
@@ -114,29 +139,33 @@ async def cmd_render(message: Message) -> None:
 
 
 async def start_render(message: Message, project: Project) -> None:
-    if project.slug in _busy:
-        await message.answer("Этот проект уже рендерится. Дождись конца или перезапусти бота.")
+    if project.slug in _queued:
+        await message.answer("Этот проект уже в работе или в очереди. Подожди.")
         return
 
     prepared = await prepare(message, project)
     if prepared is None:
         return
 
-    todo = pending_clips(project, prepared.plans)
+    _queued.add(project.slug)
+    try:
+        todo = pending_clips(project, prepared.plans)
 
-    if not todo:
-        await message.answer("Клипы уже посчитаны, перехожу к сборке.")
-        await run_full_render(message, prepared, skip_pass_a=True)
-        return
+        if not todo:
+            await message.answer("Клипы уже посчитаны, перехожу к сборке.")
+            await run_full_render(message, prepared, skip_pass_a=True)
+            return
 
-    if len(todo) <= SMALL_BATCH:
-        await message.answer(
-            f"Пересчитать нужно клипов: {len(todo)}. Это быстро, спрашивать не буду."
-        )
-        await run_full_render(message, prepared)
-        return
+        if len(todo) <= SMALL_BATCH:
+            await message.answer(
+                f"Пересчитать нужно клипов: {len(todo)}. Это быстро, спрашивать не буду."
+            )
+            await run_full_render(message, prepared)
+            return
 
-    await measure_and_ask(message, prepared, todo)
+        await measure_and_ask(message, prepared, todo)
+    finally:
+        _queued.discard(project.slug)
 
 
 async def measure_and_ask(message: Message, prepared: Prepared, todo: list[ClipPlan]) -> None:
@@ -149,16 +178,14 @@ async def measure_and_ask(message: Message, prepared: Prepared, todo: list[ClipP
         f"Клип {probe.index + 1}, картинка №{probe.image}, {probe.seconds:.0f} с."
     )
 
-    _busy.add(project.slug)
     try:
-        spent = await render_clip(probe)
-        remember_clip(project, probe)
+        async with render_slot(message, project):
+            spent = await render_clip(probe)
+            remember_clip(project, probe)
     except Exception as exc:  # noqa: BLE001
         log.exception("Пробный клип не посчитался")
         await note.edit_text(f"Пробный клип не посчитался:\n{exc}")
         return
-    finally:
-        _busy.discard(project.slug)
 
     per_frame = spent / max(1, probe.frames)
     rest_frames = sum(plan.frames for plan in todo[1:])
@@ -216,9 +243,17 @@ async def on_render_button(callback: CallbackQuery) -> None:
     if action == "go":
         await callback.answer("Поехали")
         await message.edit_text("Запускаю рендер.")
+        if project.slug in _queued:
+            await message.answer("Этот проект уже в работе.")
+            return
         prepared = await prepare(message, project)
-        if prepared is not None:
+        if prepared is None:
+            return
+        _queued.add(project.slug)
+        try:
             await run_full_render(message, prepared)
+        finally:
+            _queued.discard(project.slug)
         return
 
     settings = project.data.setdefault("settings", {})
@@ -253,12 +288,8 @@ async def on_render_button(callback: CallbackQuery) -> None:
 async def run_full_render(message: Message, prepared: Prepared, skip_pass_a: bool = False) -> None:
     """Проход А по недостающим клипам, потом проход Б целиком."""
     project = prepared.project
-    if project.slug in _busy:
-        await message.answer("Этот проект уже рендерится.")
-        return
 
-    _busy.add(project.slug)
-    try:
+    async with render_slot(message, project):
         if not skip_pass_a:
             todo = pending_clips(project, prepared.plans)
             if todo:
@@ -281,8 +312,6 @@ async def run_full_render(message: Message, prepared: Prepared, skip_pass_a: boo
                 await progress.finish(f"готово за {human_minutes(spent)}")
 
         await assemble(message, prepared)
-    finally:
-        _busy.discard(project.slug)
 
 
 async def assemble(message: Message, prepared: Prepared) -> None:
